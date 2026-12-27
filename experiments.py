@@ -99,7 +99,7 @@ if __name__ == "__main__":
     experiments = custom_experiments(config)
     for i, experiment_config in enumerate(experiments, start=1):
         print("\n" + "#" * 70)
-        print(f"开始第 {i}/{len(experiments)} 组新增实验")
+        print(f"开始第 {i}/{len(experiments)} 组改进实验")
         print("模型:", experiment_config.model_name)
         print("数据增强:", experiment_config.augmentation)
         print("#" * 70)

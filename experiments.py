@@ -371,5 +371,5 @@ def run_task2_ablation():
 
 
 if __name__ == "__main__":
-    run_task2()
-    # run_task2_ablation()
+    # run_task2()
+    run_task2_ablation()

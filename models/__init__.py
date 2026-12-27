@@ -10,6 +10,10 @@ def build_model(config):
             raise ValueError("SimpleCNN 要求输入图像尺寸为 128×128")
         return SimpleCNN(num_classes=config.num_classes)
     elif config.model_name == "improved":
-        return ImprovedCNN(num_classes=config.num_classes)
+        return ImprovedCNN(
+            num_classes=config.num_classes,
+            use_batchnorm=True if config.use_batchnorm is None else config.use_batchnorm,
+            dropout=0.3 if config.dropout is None else config.dropout
+        )
     else:
         raise ValueError(f"不支持的模型名称: {config.model_name}")

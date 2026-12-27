@@ -19,6 +19,10 @@ from test import compute_metrics
 from train import train_one_epoch, evaluate
 from transforms import train_tf_aug, val_tf
 from visualize import plot_history
+from models.optimized_cnn import OptimizedCNN
+from transforms import build_custom_transforms
+from test import evaluate_test
+from visualize import plot_confusion_matrix, plot_prediction_examples
 
 # Task 2 消融实验随机种子
 SEEDS = (42, 12, 27)
@@ -28,6 +32,17 @@ GROUPS = {
     "E": (False, 0.0),
     "F": (True, 0.0),
     "G": (False, 0.3),
+}
+# Task 3 实验配置：全图增强、池化方式、训练轮次、余弦退火、残差块
+TASK3 = {
+    "H": (True, "avg", 10, False, False),
+    "I": (False, "max", 10, False, False),
+    "J": (True, "max", 10, False, False),
+    "K": (False, "avg", 30, False, False),
+    "L": (False, "avg", 30, True, False),
+    "M": (True, "max", 30, True, False),
+    "N": (True, "top", 30, True, False),
+    "O": (True, "top", 30, True, True),
 }
 
 
@@ -136,10 +151,7 @@ def run_task2():
         records.append(record)
         # 每完成一组就更新对比表
         summary = summarize_results(records)
-        save_csv(
-            output_dir / "task2_comparison.csv",
-            summary
-        )
+        save_csv(output_dir / "task2_comparison.csv", summary)
     print("\n" + "=" * 90)
     print("Task 2 实验结果汇总")
     print("=" * 90)
@@ -167,15 +179,25 @@ def run_task2():
     print("对比表保存位置:", output_dir / "task2_comparison.csv")
 
 
+def make_model(group, cfg):
+    if group in TASK3:
+        _, pool, _, _, residual = TASK3[group]
+        if pool != "avg":
+            return OptimizedCNN(cfg.num_classes, pool, residual)
+    return build_model(cfg)
+
+
 def run_group(group, seed, root):
     """执行指定组别和随机种子下的单次消融实验。"""
-    bn, drop = GROUPS[group]
+    bn, drop = GROUPS["D"] if group in TASK3 else GROUPS[group]
+    full, _, epochs, cosine, _ = TASK3.get(group, (False, "avg", Config().epochs, False, False))
     cfg = Config(
         model_name="improved",
         augmentation=True,
         seed=seed,
         use_batchnorm=bn,
-        dropout=drop
+        dropout=drop,
+        epochs=epochs
     )
     device = setup_device_and_seed(cfg)
     folder = root / group / str(seed)
@@ -183,7 +205,8 @@ def run_group(group, seed, root):
 
     # 创建数据集
     data = Path(cfg.data_dir)
-    train = ImageFolder(data / "train", transform=train_tf_aug)
+    tf = build_custom_transforms(cfg) if full else train_tf_aug
+    train = ImageFolder(data / "train", transform=tf)
     val = ImageFolder(data / "val", transform=val_tf)
     clean = ImageFolder(data / "train", transform=val_tf)
     assert train.class_to_idx == val.class_to_idx == clean.class_to_idx
@@ -206,12 +229,15 @@ def run_group(group, seed, root):
     )
 
     # 创建模型、损失函数和优化器
-    model = build_model(cfg).to(device)
+    model = make_model(group, cfg).to(device)
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(
         model.parameters(),
         lr=cfg.learning_rate
     )
+    scheduler = None
+    if cosine:
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=cfg.epochs, eta_min=1e-5)
 
     history = []
     best_key = None
@@ -240,12 +266,17 @@ def run_group(group, seed, root):
         )
         history.append({
             "epoch": epoch,
+            "lr": optimizer.param_groups[0]["lr"],
             "train_loss": t["loss"],
             "val_loss": v["loss"],
             "train_accuracy": t["accuracy"],
             "val_accuracy": v["accuracy"],
             "val_f1": m["macro_f1"]
         })
+
+        if scheduler is not None:
+            scheduler.step()
+
         # 按 Macro-F1、准确率、损失依次选择最佳模型
         key = (
             m["macro_f1"],
@@ -339,10 +370,7 @@ def run_task2_ablation():
         summary.append(stats)
 
         # 每完成一组实验就更新汇总表
-        save_csv(
-            root / "task2_ablation.csv",
-            summary
-        )
+        save_csv(root / "task2_ablation.csv", summary)
 
     print("\n" + "=" * 90)
     print("Task 2 消融实验结果汇总")
@@ -370,6 +398,111 @@ def run_task2_ablation():
     print("结果目录:", root.resolve())
 
 
+def run_task3():
+    root = Path(Config().output_dir) / datetime.now().strftime("task3_%Y%m%d_%H%M%S_%f")
+    root.mkdir(parents=True)
+    rows = []
+    summary = []
+    for group in TASK3:
+        part = []
+        for seed in SEEDS:
+            row = run_group(group, seed, root)
+            part.append(row)
+            rows.append(row)
+            save_csv(root / "runs.csv", rows)
+        stats = {"group": group, "parameters": part[0]["parameters"]}
+        for key in (
+                "val_f1",
+                "val_acc",
+                "val_loss",
+                "clean_acc",
+                "gap",
+                "rust_recall",
+                "seconds"
+        ):
+            values = [r[key] for r in part]
+            stats[key] = mean(values)
+            stats[key + "_sd"] = stdev(values)
+        summary.append(stats)
+        save_csv(root / "task3_comparison.csv", summary)
+
+    best = max(
+        summary,
+        key=lambda r: (
+            r["val_f1"],
+            r["val_acc"],
+            -r["val_loss"]
+        )
+    )
+    save_csv(root / "selection.csv", [best])
+    print("验证集选出的 Task 3 方案", best["group"])
+    test_winner(best["group"], root)
+    print("结果目录", root.resolve())
+
+
+def test_winner(group, root):
+    cfg = Config(model_name="improved", use_batchnorm=True, dropout=0.3)
+    device = setup_device_and_seed(cfg)
+    ds = ImageFolder(Path(cfg.data_dir) / "test",transform=val_tf)
+
+    assert ds.classes == ["angular_leaf_spot","bean_rust","healthy"]
+
+    loader = DataLoader(ds,batch_size=cfg.batch_size,shuffle=False)
+    rows = []
+    for seed in SEEDS:
+        folder = root / group / str(seed)
+        model = make_model(group, cfg)
+        model.load_state_dict(torch.load(folder / "best.pth",map_location="cpu",weights_only=True))
+        m, pred = evaluate_test(
+            model.to(device),
+            loader,
+            nn.CrossEntropyLoss(),
+            device,
+            ds.classes
+        )
+        cm = m["confusion_matrix"]
+        rows.append({
+            "group": group,
+            "seed": seed,
+            "accuracy": m["accuracy"],
+            "precision": m["precision"],
+            "recall": m["recall"],
+            "macro_f1": m["macro_f1"],
+            "rust_recall": m["per_class"]["bean_rust"]["recall"],
+            "rust_to_spot": cm[1][0],
+            "rust_to_healthy": cm[1][2]
+        })
+        save_csv(root / "test_runs.csv", rows)
+        save_csv(folder / "predictions.csv", pred)
+        (folder / "test_metrics.json").write_text(
+            json.dumps(m, indent=2),
+            encoding="utf-8"
+        )
+        if seed == SEEDS[0]:
+            plot_confusion_matrix(
+                cm,
+                ds.classes,
+                folder / "confusion.png"
+            )
+            for ok, name in [
+                (True, "correct.png"),
+                (False, "errors.png")
+            ]:
+                plot_prediction_examples(
+                    pred,
+                    ds.classes,
+                    folder / name,
+                    correct=ok
+                )
+    for key in ("accuracy", "macro_f1", "rust_recall"):
+        values = [r[key] for r in rows]
+        print(
+            f"{key}: "
+            f"{mean(values):.4f} ± {stdev(values):.4f}"
+        )
+
+
 if __name__ == "__main__":
     # run_task2()
-    run_task2_ablation()
+    # run_task2_ablation()
+    run_task3()

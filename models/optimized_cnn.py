@@ -29,6 +29,13 @@ class OptimizedCNN(nn.Module):
                 nn.BatchNorm2d(128)
             )
 
+    def pool_alpha(self):
+        if self.pool == "avg":
+            return 0.0
+        if self.alpha_logit is not None:
+            return self.alpha_logit.sigmoid()
+        return self.fixed_alpha
+
     def forward(self, x):
         """输入 [N, 3, H, W]，输出 [N, num_classes] 的 logits。"""
         x = self.features(x)

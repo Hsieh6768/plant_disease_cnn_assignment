@@ -1,6 +1,26 @@
+# Python
 __pycache__/
 *.py[cod]
+
+# Virtual environment
 .venv/
+
+# PyCharm
+.idea/
+
+# Datasets
+datasets/*
+!datasets/README.md
+
+# Experiment outputs
 outputs/*
 !outputs/.gitkeep
-datasets/beans/
+
+# Model checkpoints
+*.pth
+*.pt
+*.ckpt
+
+# Operating system
+.DS_Store
+Thumbs.db

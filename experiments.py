@@ -46,6 +46,17 @@ TASK3 = {
     "P": (False, "top", 30, True, True),
     "Q": (True, "top", 30, False, True),
 }
+# Task 3 混合池化权重优化
+POOL_ALPHA = {
+    "R": 0.50,
+    "S": 0.75,
+    "T": 1.00,
+    "U": None
+}
+TASK3.update({
+    group: TASK3["M"]
+    for group in POOL_ALPHA
+})
 
 
 def summarize_results(records):
@@ -185,7 +196,7 @@ def make_model(group, cfg):
     if group in TASK3:
         _, pool, _, _, residual = TASK3[group]
         if pool != "avg" or residual:
-            return OptimizedCNN(cfg.num_classes, pool, residual)
+            return OptimizedCNN(cfg.num_classes, pool, residual, alpha=POOL_ALPHA.get(group, 0.25))
     return build_model(cfg)
 
 
@@ -276,6 +287,10 @@ def run_group(group, seed, root):
             "val_f1": m["macro_f1"]
         })
 
+        if group in TASK3:
+            with torch.no_grad():
+                history[-1]["alpha"] = (float(model.pool_alpha()) if isinstance(model, OptimizedCNN) else 0.0)
+
         if scheduler is not None:
             scheduler.step()
 
@@ -326,6 +341,8 @@ def run_group(group, seed, root):
         "bn": bn,
         "dropout": drop,
         "best_epoch": best_epoch,
+        "best_alpha": history[best_epoch - 1].get("alpha"),
+        "last_alpha": history[-1].get("alpha"),
         "val_f1": best_key[0],
         "val_acc": best_key[1],
         "val_loss": -best_key[2],
@@ -414,10 +431,13 @@ def run_task3(groups="HIJKLM"):
             save_csv(root / "runs.csv", rows)
 
         full, pool, epochs, cosine, residual = TASK3[group]
+        alpha = 0.0 if pool == "avg" else POOL_ALPHA.get(group, 0.25)
         stats = {
             "group": group,
             "augmentation": "full" if full else "crop",
             "pool": pool,
+            "alpha_init": 0.25 if alpha is None else alpha,
+            "learnable": alpha is None,
             "epochs": epochs,
             "schedule": "cosine" if cosine else "fixed",
             "residual": residual,
@@ -425,6 +445,8 @@ def run_task3(groups="HIJKLM"):
         }
 
         for key in (
+                "best_alpha",
+                "last_alpha",
                 "val_f1",
                 "val_acc",
                 "val_loss",
@@ -517,4 +539,4 @@ def test_winner(group, root):
 if __name__ == "__main__":
     # run_task2()
     # run_task2_ablation()
-    run_task3("NOPQ")
+    run_task3("RSTU")   # 输入要运行的实验对应的字母编号

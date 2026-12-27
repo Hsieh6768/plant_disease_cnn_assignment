@@ -1,15 +1,24 @@
 """Task 3 轻量化方向。只在自行设计网络时填写，其他方向可复用现有模型。"""
+import torch
 import torch.nn as nn
 from .improved_cnn import ImprovedCNN
 
 
 class OptimizedCNN(nn.Module):
-    def __init__(self, num_classes=3, pool="max", residual=False):
+    def __init__(self, num_classes=3, pool="max", residual=False, alpha=0.25):
         super().__init__()
         base = ImprovedCNN(num_classes=num_classes)
         self.features = base.features[:-1]
         self.classifier = base.classifier
         self.pool = pool
+
+        self.fixed_alpha = alpha
+        self.alpha_logit = None
+        if alpha is None:
+            self.alpha_logit = nn.Parameter(torch.logit(torch.tensor(0.25)))
+        elif not 0.0 <= alpha <= 1.0:
+            raise ValueError("alpha 必须在 [0, 1] 内")
+
         self.block = None
         if residual:
             self.block = nn.Sequential(
@@ -36,4 +45,5 @@ class OptimizedCNN(nn.Module):
             local = z.topk(k, dim=2).values.mean(dim=2)
         else:
             raise ValueError(self.pool)
-        return self.classifier(0.75 * avg + 0.25 * local)
+        alpha = self.pool_alpha()
+        return self.classifier((1 - alpha) * avg + alpha * local)

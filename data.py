@@ -5,6 +5,7 @@ from torchvision import datasets
 from torch.utils.data import DataLoader
 from transforms import train_tf, build_transforms
 
+
 def reference_loaders():
     """【文档参考代码】仅将路径调整到本项目datasets/beans下。
     不在模块导入时执行；此示例不承担最终配置化和数据检查。
@@ -17,6 +18,7 @@ def reference_loaders():
     test_loader = DataLoader(test_dataset, batch_size=32, shuffle=False)
     print(train_dataset.classes)
     return train_loader, val_loader, test_loader
+
 
 def build_dataloaders(config):
     """使用 build_transforms 和 ImageFolder，检查类别编号、样本数及首批形状。
@@ -36,7 +38,7 @@ def build_dataloaders(config):
 
     counts = Counter(train_dataset.targets)
     train_class_counts = [counts[i] for i in range(config.num_classes)]
-    train_loader = DataLoader(train_dataset, batch_size=config.batch_size,shuffle=True)
+    train_loader = DataLoader(train_dataset, batch_size=config.batch_size, shuffle=True)
     val_loader = DataLoader(val_dataset, batch_size=config.batch_size, shuffle=False)
     test_loader = DataLoader(test_dataset, batch_size=config.batch_size, shuffle=False)
 

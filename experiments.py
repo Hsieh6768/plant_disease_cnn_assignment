@@ -35,14 +35,12 @@ GROUPS = {
 }
 # Task 3 实验配置：全图增强、池化方式、训练轮次、余弦退火、残差块
 TASK3 = {
-    "H": (True, "avg", 10, False, False),
-    "I": (False, "max", 10, False, False),
-    "J": (True, "max", 10, False, False),
-    "K": (False, "avg", 30, False, False),
-    "L": (False, "avg", 30, True, False),
-    "M": (True, "max", 30, True, False),
-    "N": (True, "top", 30, True, False),
-    "O": (True, "top", 30, True, True),
+    "H": (False, "avg", 30, False, False),
+    "I": (False, "avg", 30, True,  False),
+    "J": (True,  "avg", 30, True,  False),
+    "K": (True,  "max", 30, True,  False),
+    "L": (True,  "top", 30, True,  False),
+    "M": (True,  "top", 30, True,  True),
 }
 
 
@@ -410,7 +408,18 @@ def run_task3():
             part.append(row)
             rows.append(row)
             save_csv(root / "runs.csv", rows)
-        stats = {"group": group, "parameters": part[0]["parameters"]}
+
+        full, pool, epochs, cosine, residual = TASK3[group]
+        stats = {
+            "group": group,
+            "augmentation": "full" if full else "crop",
+            "pool": pool,
+            "epochs": epochs,
+            "schedule": "cosine" if cosine else "fixed",
+            "residual": residual,
+            "parameters": part[0]["parameters"]
+        }
+
         for key in (
                 "val_f1",
                 "val_acc",

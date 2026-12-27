@@ -39,6 +39,7 @@ def build_transforms(config):
 def build_custom_transforms(config):
     """Task 2 自主优化或 Task 3 增强方向。自行设计组合及强度，返回训练变换。"""
     return transforms.Compose([
+        transforms.Resize((144, 144)),
         transforms.Resize((config.image_size, config.image_size)),
         transforms.RandomHorizontalFlip(p=0.5),
         transforms.ColorJitter(

@@ -41,6 +41,10 @@ TASK3 = {
     "K": (True,  "max", 30, True,  False),
     "L": (True,  "top", 30, True,  False),
     "M": (True,  "top", 30, True,  True),
+    "N": (True, "max", 30, True, True),
+    "O": (True, "avg", 30, True, True),
+    "P": (False, "top", 30, True, True),
+    "Q": (True, "top", 30, False, True),
 }
 
 
@@ -180,7 +184,7 @@ def run_task2():
 def make_model(group, cfg):
     if group in TASK3:
         _, pool, _, _, residual = TASK3[group]
-        if pool != "avg":
+        if pool != "avg" or residual:
             return OptimizedCNN(cfg.num_classes, pool, residual)
     return build_model(cfg)
 
@@ -396,12 +400,12 @@ def run_task2_ablation():
     print("结果目录:", root.resolve())
 
 
-def run_task3():
+def run_task3(groups="HIJKLM"):
     root = Path(Config().output_dir) / datetime.now().strftime("task3_%Y%m%d_%H%M%S_%f")
     root.mkdir(parents=True)
     rows = []
     summary = []
-    for group in TASK3:
+    for group in groups:
         part = []
         for seed in SEEDS:
             row = run_group(group, seed, root)
@@ -444,8 +448,7 @@ def run_task3():
         )
     )
     save_csv(root / "selection.csv", [best])
-    print("验证集选出的 Task 3 方案", best["group"])
-    test_winner(best["group"], root)
+    print("本批次验证集最优组", best["group"])
     print("结果目录", root.resolve())
 
 
@@ -514,4 +517,4 @@ def test_winner(group, root):
 if __name__ == "__main__":
     # run_task2()
     # run_task2_ablation()
-    run_task3()
+    run_task3("NOPQ")

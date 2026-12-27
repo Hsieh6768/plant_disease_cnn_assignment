@@ -27,6 +27,8 @@ class OptimizedCNN(nn.Module):
             x = (x + self.block(x)).relu()
         z = x.flatten(2)
         avg = z.mean(dim=2)
+        if self.pool == "avg":
+            return self.classifier(avg)
         if self.pool == "max":
             local = z.max(dim=2).values
         elif self.pool == "top":

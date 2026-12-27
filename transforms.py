@@ -28,7 +28,12 @@ val_tf = transforms.Compose([
 def build_transforms(config):
     """根据 augmentation 选择训练变换，返回 (train_transform, eval_transform)。
     验证和测试共用确定性变换。使用自拟策略时再调用 build_custom_transforms。"""
-    raise NotImplementedError("TODO build_transforms")
+    if config.augmentation:
+        train_transform = train_tf_aug
+    else:
+        train_transform = train_tf
+    eval_transform = val_tf
+    return train_transform, eval_transform
 
 
 def build_custom_transforms(config):

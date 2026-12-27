@@ -12,10 +12,10 @@ class Config:
     num_classes: int = 3
     model_name: str = "simple"  # simple / improved / optimized
     augmentation: bool = False
-    epochs: Optional[int] = None  # TODO 选取 5 至 10 轮
-    learning_rate: Optional[float] = None  # TODO 自行设置
+    epochs: Optional[int] = 10  # TODO 选取 5 至 10 轮
+    learning_rate: Optional[float] = 0.001  # TODO 自行设置
     optimizer_name: str = "Adam"
-    seed: Optional[int] = None
+    seed: Optional[int] = 42
     device: Optional[str] = None  # None 表示自动选择
 
     # 以下设置按所选方案使用，None 表示沿用参考行为或关闭该功能。

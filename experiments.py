@@ -536,7 +536,137 @@ def test_winner(group, root):
         )
 
 
+def run_final_test():
+    """只评估已保存的 D～U 权重。最终方案 Q 已由验证集确定。"""
+    import shutil
+
+    cfg = Config(model_name="improved")
+    base = Path(cfg.output_dir)
+    batches = {
+        "DEFG": "task2_ablation_20261227_174428_982724",
+        "HIJKLM": "task3_20261227_201958_507083",
+        "NOPQ": "task3_20261227_222721_753146",
+        "RSTU": "task3_20261227_233515_838187",
+    }
+    paths = {
+        (group, seed): base / batch / group / str(seed) / "best.pth"
+        for groups, batch in batches.items()
+        for group in groups for seed in SEEDS
+    }
+    missing = [str(p) for p in paths.values() if not p.is_file()]
+    if missing:
+        raise FileNotFoundError(f"缺少 {len(missing)} 个权重，请核对 batches 中的目录名。\n" + "\n".join(missing))
+
+    device = setup_device_and_seed(cfg)
+    ds = ImageFolder(Path(cfg.data_dir) / "test", transform=val_tf)
+    expected = ["angular_leaf_spot", "bean_rust", "healthy"]
+    if ds.classes != expected or [ds.targets.count(i) for i in range(3)] != [43, 43, 42]:
+        raise ValueError("测试集类别顺序或样本数与原实验不符")
+
+    # 128 张测试图仅预处理一次，保留原始路径和顺序供 evaluate_test 使用。
+    class CachedTestSet:
+        def __init__(self, dataset):
+            self.samples = dataset.samples
+            self.items = [dataset[i] for i in range(len(dataset))]
+
+        def __len__(self):
+            return len(self.items)
+
+        def __getitem__(self, index):
+            return self.items[index]
+
+    loader = DataLoader(CachedTestSet(ds), batch_size=cfg.batch_size, shuffle=False)
+    root = base / datetime.now().strftime("final_test_%Y%m%d_%H%M%S_%f")
+    root.mkdir(parents=True)
+    rows, summary = [], []
+    for groups in batches:
+        for group in groups:
+            bn, drop = GROUPS.get(group, GROUPS["D"])
+            model_cfg = replace(cfg, use_batchnorm=bn, dropout=drop)
+            part = []
+            for seed in SEEDS:
+                path = paths[group, seed]
+                model = make_model(group, model_cfg)
+                state = torch.load(path, map_location="cpu", weights_only=True)
+                model.load_state_dict(state, strict=True)
+                metrics, pred = evaluate_test(model.to(device), loader, nn.CrossEntropyLoss(), device, ds.classes)
+                folder = root / group / str(seed)
+                folder.mkdir(parents=True)
+                save_csv(folder / "predictions.csv", pred)
+                (folder / "test_metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+                cm = metrics["confusion_matrix"]
+                per = metrics["per_class"]
+                row = {
+                    "group": group, "seed": seed,
+                    "accuracy": metrics["accuracy"],
+                    "precision": metrics["precision"],
+                    "recall": metrics["recall"],
+                    "macro_f1": metrics["macro_f1"],
+                    "loss": metrics["loss"],
+                    "spot_recall": per["angular_leaf_spot"]["recall"],
+                    "rust_recall": per["bean_rust"]["recall"],
+                    "healthy_recall": per["healthy"]["recall"],
+                    "rust_to_spot": cm[1][0], "rust_to_healthy": cm[1][2],
+                    "parameters": sum(p.numel() for p in model.parameters()),
+                    "checkpoint": str(path.relative_to(base))
+                }
+                rows.append(row)
+                part.append(row)
+                save_csv(root / "test_runs.csv", rows)
+                print(f"[{len(rows)}/{len(paths)}] {group} seed={seed} "
+                      f"Acc={row['accuracy']:.4f} F1={row['macro_f1']:.4f}", flush=True)
+
+                if group == "Q" and seed == 42:
+                    plot_confusion_matrix(cm, ds.classes, folder / "confusion.png")
+                    for ok, name in [(True, "correct.png"), (False, "errors.png")]:
+                        plot_prediction_examples(pred, ds.classes, folder / name, correct=ok)
+
+            stats = {"group": group, "parameters": part[0]["parameters"]}
+            for key in ("accuracy", "precision", "recall", "macro_f1", "loss",
+                        "spot_recall", "rust_recall", "healthy_recall",
+                        "rust_to_spot", "rust_to_healthy"):
+                values = [r[key] for r in part]
+                stats[key] = mean(values)
+                stats[key + "_sd"] = stdev(values)
+            summary.append(stats)
+            save_csv(root / "test_summary.csv", summary)
+
+    q = next(r for r in summary if r["group"] == "Q")
+    lines = [
+        "## 最终测试集评价", "",
+        "在查看本轮测试成绩前，已按平均验证集 Macro-F1 选定 Q。"
+        "各组分别加载种子 42、12、27 的最佳验证权重，对相同的 128 张测试图像进行评价。"
+        "表中报告三次结果的均值与样本标准差，精确率、召回率和 F1 均采用宏平均。"
+        "前期已使用部分测试结果分析错误，本次结果属于同一测试集上的统一比较。", "",
+        "| 组别 | 准确率 | 宏精确率 | 宏召回率 | Macro-F1 | 锈病召回率 |",
+        "|---|---:|---:|---:|---:|---:|"
+    ]
+    for r in summary:
+        cells = [
+            f"{r[k]:.2%} ± {r[k + '_sd']:.2%}"
+            for k in ("accuracy", "precision", "recall", "macro_f1", "rust_recall")
+        ]
+        lines.append("| " + r["group"] + " | " + " | ".join(cells) + " |")
+    lines.extend([
+        "", "### Q 组的分类表现", "",
+        f"Q 组的测试准确率为 {q['accuracy']:.2%}，Macro-F1 为 {q['macro_f1']:.2%}。"
+        f"角斑病、锈病和健康叶片的召回率分别为 {q['spot_recall']:.2%}、"
+        f"{q['rust_recall']:.2%} 和 {q['healthy_recall']:.2%}。"
+        f"在 43 张锈病图片中，每次平均有 {q['rust_to_spot']:.2f} 张被分为角斑病，"
+        f"{q['rust_to_healthy']:.2f} 张被分为健康。下图固定展示种子 42 的结果。", "",
+        "![Q 组测试集混淆矩阵](Q/42/confusion.png)", "",
+        "![Q 组正确识别样例](Q/42/correct.png)", "",
+        "![Q 组错误识别样例](Q/42/errors.png)"
+    ])
+    (root / "test_section.md").write_text("\n".join(lines), encoding="utf-8")
+    archive = shutil.make_archive(str(root), "zip", root.parent, root.name)
+    print(f"预选模型 Q 的测试 Macro-F1 为 {q['macro_f1']:.2%} ± {q['macro_f1_sd']:.2%}")
+    print("结果压缩包", Path(archive).resolve())
+
+
 if __name__ == "__main__":
     # run_task2()
     # run_task2_ablation()
-    run_task3("RSTU")   # 输入要运行的实验对应的字母编号
+    # run_task3("RSTU")   # 输入要运行的实验对应的字母编号
+    run_final_test()
+
